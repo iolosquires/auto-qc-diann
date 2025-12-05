@@ -93,6 +93,7 @@ func ReadDiannStatsOuput(report_path string, qc_amount string, method string, no
 }
 
 type Config struct {
+	run_search       bool
 	search_root      string
 	search_pattern   string
 	diann_path       string
@@ -112,6 +113,7 @@ func LoadConfig() (*Config, error) {
 	}
 
 	config := &Config{
+		run_search:     cfg.Section("search parameters").Key("run_search").MustBool(false),
 		search_root:    cfg.Section("search parameters").Key("search_root").String(),
 		search_pattern: cfg.Section("search parameters").Key("search_pattern").String(),
 
@@ -196,27 +198,54 @@ func main() {
 	CheckDirectoryExists(config.output_path)
 	CheckDirectoryExists(config.search_root)
 
-	raw_files, err := findRawFiles(config.search_root, config.search_pattern)
-	if err != nil {
-		log.Fatalf("Error finding raw files: %v", err)
+	// Run below if run_search is true in config.ini
+	if config.run_search {
+
+		fmt.Println("run_search is set to true in config.ini. Running Search....")
+
+		raw_files, err := findRawFiles(config.search_root, config.search_pattern)
+		if err != nil {
+			log.Fatalf("Error finding raw files: %v", err)
+		}
+
+		fmt.Printf("Found %d raw files matching pattern '%s'\n", len(raw_files), config.search_pattern)
+
+		//function to make Diann command.
+		// from your WalkDir search
+
+		raw_files_copy := make([]string, 0, len(raw_files))
+
+		for _, raw_file := range raw_files {
+
+			fmt.Printf("Moving %s to output_path", raw_file)
+			//windows copy command.
+			copy_cmd := exec.Command("cmd", "/C", "copy", raw_file, config.output_path)
+			copy_cmd.Stdout = os.Stdout
+			copy_cmd.Stderr = os.Stderr
+			err = copy_cmd.Run()
+			if err != nil {
+				log.Fatalf("Failed to copy: %s", raw_file)
+			}
+
+			//Create new filename for copied raw file.
+			filename := filepath.Base(raw_file)
+			newPath := filepath.Join(config.output_path, filename)
+			raw_files_copy = append(raw_files_copy, newPath)
+
+		}
+
+		args := BuildDiannCommandArgs(raw_files_copy, config.output_path, config.fasta_path)
+
+		cmd := exec.Command(config.diann_path, args...)
+		cmd.Stdout = os.Stdout
+		cmd.Stderr = os.Stderr
+
+		err = cmd.Run()
+		if err != nil {
+			log.Fatalf("Failed to run DIA-NN: %v", err)
+		}
+
 	}
-
-	fmt.Printf("Found %d raw files matching pattern '%s'\n", len(raw_files), config.search_pattern)
-
-	//function to make Diann command.
-	// from your WalkDir search
-
-	args := BuildDiannCommandArgs(raw_files, config.output_path, config.fasta_path)
-
-	cmd := exec.Command(config.diann_path, args...)
-	cmd.Stdout = os.Stdout
-	cmd.Stderr = os.Stderr
-
-	err = cmd.Run()
-	if err != nil {
-		log.Fatalf("Failed to run DIA-NN: %v", err)
-	}
-
 	var selectedAll [][]string
 
 	selectedAll, err = ReadDiannStatsOuput(filepath.Join(config.output_path, "report.stats.tsv"), config.qc_amount, config.method, config.note)
